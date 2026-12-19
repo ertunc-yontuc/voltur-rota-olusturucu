@@ -184,7 +184,7 @@ static void emit_search(Json *j, const char *key, const Path *p, double ms) {
 }
 
 int cmd_route(const Net *g, double la0, double lo0, double la1, double lo1, int astar) {
-    Snap a = net_snap(g, la0, lo0, 0), b = net_snap(g, la1, lo1, 0);
+    Snap a = net_snap(g, la0, lo0, F_CLOSED), b = net_snap(g, la1, lo1, F_CLOSED);
     if (a.dist > SNAP_LIMIT_M) return fail("Başlangıç noktası Ankara hizmet alanının dışında.");
     if (b.dist > SNAP_LIMIT_M) return fail("Varış noktası Ankara hizmet alanının dışında.");
 
@@ -210,7 +210,7 @@ int cmd_route(const Net *g, double la0, double lo0, double la1, double lo1, int 
     measure(g, sec, &o[0]);
 
     /* 2) en kısa: maliyet metre */
-    memcpy(cost, g->len, bytes);
+    for (int k = 0; k < g->m; k++) cost[k] = g->flags[k] & F_CLOSED ? sec[k] : g->len[k];
     shortest_path(g, cost, a, b, astar ? 1.0 : 0, &o[1].p);
     o[1].id = "shortest";
     measure(g, sec, &o[1]);

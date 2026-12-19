@@ -4,14 +4,16 @@
 // Kullanım: node core/data/build_map.js
 const fs = require("fs"), path = require("path");
 const RAW = path.join(__dirname, "raw");
-// E-scooter için ortalama hızlar (km/sa); en çok 20. Otoyol ve çevre yolları (motorway, trunk)
-// scootera kapalı olduğundan ağa hiç alınmaz.
+// Ortalama hızlar (km/sa). Kamyonet bütün yolları kullanır; e-scooter en çok 20 km/sa gider ve
+// tabloda olmayan yollara (otoyol, çevre yolu) giremez.
+const VAN = { motorway: 80, trunk: 50, primary: 30, secondary: 27, tertiary: 24, unclassified: 20, residential: 18, living_street: 10, service: 12, motorway_link: 40, trunk_link: 32, primary_link: 25, secondary_link: 23, tertiary_link: 21 };
 const SPEED = { primary: 20, secondary: 20, tertiary: 20, unclassified: 18, residential: 17, living_street: 10, service: 12, primary_link: 18, secondary_link: 18, tertiary_link: 18 };
+const CLOSED = 8, NO_WAY = 1e9; // scootera kapalı yay bayrağı ve maliyeti
 
 const pos = new Map(), ways = new Map();
 for (const f of fs.readdirSync(RAW).filter((x) => /^roads_.*\.json$/.test(x)))
   for (const e of JSON.parse(fs.readFileSync(path.join(RAW, f), "utf8")).elements)
-    e.type === "node" ? pos.set(e.id, [e.lat, e.lon]) : e.type === "way" && SPEED[e.tags?.highway] && ways.set(e.id, e);
+    e.type === "node" ? pos.set(e.id, [e.lat, e.lon]) : e.type === "way" && VAN[e.tags?.highway] && ways.set(e.id, e);
 
 const R = 6371000, rad = Math.PI / 180;
 const hav = (a, b) => {
@@ -39,7 +41,7 @@ for (const w of ways.values()) {
     let len = 0;
     for (let k = 1; k < seg.length; k++) len += hav(pos.get(seg[k - 1]), pos.get(seg[k]));
     if (len > 0.01) {
-      const base = { len, sec: (len / SPEED[hw]) * 3.6, name, flags };
+      const base = { len, sec: SPEED[hw] ? (len / SPEED[hw]) * 3.6 : NO_WAY, van: (len / VAN[hw]) * 3.6, name, flags };
       const a = ow >= 0 ? { ...base, pts: seg } : null, b = ow <= 0 ? { ...base, pts: [...seg].reverse() } : null;
       if (a && b) (a.rev = b), (b.rev = a);
       if (a) arcs.push(a);
@@ -52,37 +54,45 @@ for (const w of ways.values()) {
 const idx = new Map();
 const nid = (o) => (idx.has(o) ? idx.get(o) : (idx.set(o, idx.size), idx.size - 1));
 for (const a of arcs) (a.u = nid(a.pts[0])), (a.v = nid(a.pts[a.pts.length - 1]));
-const N = idx.size, out = Array.from({ length: N }, () => []), inn = Array.from({ length: N }, () => []);
-for (const a of arcs) out[a.u].push(a.v), inn[a.v].push(a.u);
-const seen = new Uint8Array(N), order = [];
-for (let s = 0; s < N; s++) {
-  if (seen[s]) continue;
-  const st = [[s, 0]];
-  seen[s] = 1;
-  while (st.length) {
-    const top = st[st.length - 1];
-    if (top[1] < out[top[0]].length) {
-      const v = out[top[0]][top[1]++];
-      if (!seen[v]) (seen[v] = 1), st.push([v, 0]);
-    } else order.push(top[0]), st.pop();
+const N = idx.size;
+function largestScc(list) {
+  const out = Array.from({ length: N }, () => []), inn = Array.from({ length: N }, () => []);
+  for (const a of list) out[a.u].push(a.v), inn[a.v].push(a.u);
+  const seen = new Uint8Array(N), order = [];
+  for (let s = 0; s < N; s++) {
+    if (seen[s]) continue;
+    const st = [[s, 0]];
+    seen[s] = 1;
+    while (st.length) {
+      const top = st[st.length - 1];
+      if (top[1] < out[top[0]].length) {
+        const v = out[top[0]][top[1]++];
+        if (!seen[v]) (seen[v] = 1), st.push([v, 0]);
+      } else order.push(top[0]), st.pop();
+    }
   }
-}
-const comp = new Int32Array(N).fill(-1);
-let best = -1, bestN = 0, c = 0;
-for (let i = N - 1; i >= 0; i--) {
-  if (comp[order[i]] >= 0) continue;
-  let n = 0;
-  const st = [order[i]];
-  comp[order[i]] = c;
-  while (st.length) {
-    const u = st.pop();
-    n++;
-    for (const v of inn[u]) if (comp[v] < 0) (comp[v] = c), st.push(v);
+  const comp = new Int32Array(N).fill(-1);
+  let best = -1, bestN = 0, c = 0;
+  for (let i = N - 1; i >= 0; i--) {
+    if (comp[order[i]] >= 0) continue;
+    let n = 0;
+    const st = [order[i]];
+    comp[order[i]] = c;
+    while (st.length) {
+      const u = st.pop();
+      n++;
+      for (const v of inn[u]) if (comp[v] < 0) (comp[v] = c), st.push(v);
+    }
+    if (n > bestN) (bestN = n), (best = c);
+    c++;
   }
-  if (n > bestN) (bestN = n), (best = c);
-  c++;
+  return (u) => comp[u] === best;
 }
-arcs = arcs.filter((a) => comp[a.u] === best && comp[a.v] === best);
+const vanOk = largestScc(arcs);
+arcs = arcs.filter((a) => vanOk(a.u) && vanOk(a.v));
+// Scooter ağı kendi içinde güçlü bağlı olmalı; dışında kalan yaylar scootera kapalı işaretlenir
+const scooterOk = largestScc(arcs.filter((a) => a.sec < NO_WAY));
+for (const a of arcs) if (a.sec >= NO_WAY || !scooterOk(a.u) || !scooterOk(a.v)) (a.sec = NO_WAY), (a.flags |= CLOSED);
 const osm = [...idx.keys()], re = new Map();
 const rid = (u) => (re.has(u) ? re.get(u) : (re.set(u, re.size), re.size - 1));
 // Düğümler Morton (Z) sırasında numaralanır: haritada yakın kavşaklar bellekte de yakın olur
@@ -113,8 +123,8 @@ nb.forEach((b, i) => (noff[i + 1] = noff[i] + b.length + 1)); // sonda \0
 const blob = Buffer.concat(nb.flatMap((b) => [b, Buffer.from([0])]));
 const buf = (t) => Buffer.from(t.buffer, t.byteOffset, t.byteLength);
 fs.writeFileSync(path.join(__dirname, "ankara.bin"), Buffer.concat([
-  Int32Array.of(0x504d4353, n, m, pts.length / 2, names.length, blob.length), lat, lon, off,
-  i32((a) => a.v), f32((a) => a.len), f32((a) => a.sec), i32((a) => a.name), i32((a) => a.flags),
+  Int32Array.of(0x504d4354, n, m, pts.length / 2, names.length, blob.length), lat, lon, off,
+  i32((a) => a.v), f32((a) => a.len), f32((a) => a.sec), f32((a) => a.van), i32((a) => a.name), i32((a) => a.flags),
   i32((a) => (a.rev ? a.rev.i ?? -1 : -1)), goff, Int32Array.from(pts), noff].map(buf).concat(blob)));
 
 // arama dizini: yerler + adlı caddeler (caddenin ortasındaki bir nokta)
@@ -140,4 +150,4 @@ for (const [k, v] of st) {
 const pub = path.join(__dirname, "..", "..", "web", "public");
 fs.mkdirSync(pub, { recursive: true });
 fs.writeFileSync(path.join(pub, "places.json"), JSON.stringify(list));
-console.log({ kavsak: n, yay: m, nokta: pts.length / 2, ad: names.length, yer: list.length, atilan_kavsak: N - n });
+console.log({ kavsak: n, yay: m, nokta: pts.length / 2, ad: names.length, yer: list.length, scootera_kapali_yay: arcs.filter((a) => a.flags & CLOSED).length, atilan_kavsak: N - n });

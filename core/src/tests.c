@@ -52,16 +52,32 @@ static int path_ok(const Net *g, const float *w, const Path *p) {
 
 static int best_len;
 static double best_drive;
-static void brute(const Problem *p, int cur, int used, int len, double drive) {
-    double back = drive + td(p, cur, 0);
-    if (back + len * p->swap <= p->shift && (len > best_len || (len == best_len && back < best_drive))) {
+static void brute(const Problem *p, int cur, int used, int sw, int co, double drive) {
+    double back = drive + td(p, cur, 0), work = sw * p->swap + co * p->load;
+    int len = sw + co;
+    if (back + work <= p->shift && (len > best_len || (len == best_len && back < best_drive))) {
         best_len = len;
         best_drive = back;
     }
-    if (len == p->B) return;
-    for (int i = 1; i <= p->K; i++)
-        if (!(used >> i & 1) && drive + td(p, cur, i) + (len + 1) * p->swap <= p->shift)
-            brute(p, i, used | 1 << i, len + 1, drive + td(p, cur, i));
+    for (int i = 1; i <= p->K; i++) {
+        int s = sw + !p->kind[i], c = co + (p->kind[i] != 0);
+        if (used >> i & 1 || s > p->B || c > p->C || drive + td(p, cur, i) + work + service(p, i) > p->shift) continue;
+        brute(p, i, used | 1 << i, s, c, drive + td(p, cur, i));
+    }
+}
+
+/* planın hizmetlerini rotadan bağımsız sayar: kapasiteler ve vardiya gerçekten tutuyor mu */
+static int legal(const Problem *p, const Route *r) {
+    int use[2] = {0}, cur = 0;
+    double t = 0;
+    for (int i = 0; i < r->len; i++) {
+        int s = r->stops[i];
+        use[p->kind[s] != 0]++;
+        t += td(p, cur, s) + (p->kind[s] ? p->load : p->swap);
+        cur = s;
+    }
+    t += td(p, cur, 0);
+    return use[0] <= p->B && use[1] <= p->C && t <= p->shift + 2e-3 && use[0] == r->swaps;
 }
 
 static int distinct(const Problem *p, const Route *r) {
@@ -131,55 +147,60 @@ int cmd_test(const Net *g) {
         check("En yakın sokak (ızgara dizini)", ok, "bütün sokakları tarama", 60);
     }
     { /* en kısa yol */
-        const float *W[2] = {g->sec, g->len};
-        double V[2] = {VMAX, 1};
-        int same = 1, valid = 1, ref = 1, many = 1, N = 150, nref = 0;
+        const float *W[3] = {g->sec, g->len, g->van};
+        double V[3] = {VMAX, 1, VMAX_VAN};
+        int open = 1, same = 1, valid = 1, ref = 1, many = 1, N = 150, nref = 0;
         for (int c = 0; c < N; c++) {
             Snap s[2];
             for (int k = 0; k < 2; k++) {
                 int u = rng_int(&R, 0, g->n - 1);
-                s[k] = net_snap(g, g->lat[u] + rng_normal(&R) * 2e-4, g->lon[u] + rng_normal(&R) * 2e-4, 0);
+                s[k] = net_snap(g, g->lat[u] + rng_normal(&R) * 2e-4, g->lon[u] + rng_normal(&R) * 2e-4, c % 3 ? 0 : F_CLOSED);
             }
             if (c % 10 == 0) { s[1] = s[0]; s[1].t = rng_double(&R); } /* aynı sokakta iki nokta */
-            const float *w = W[c % 2];
+            const float *w = W[c % 3];
             Path d, a;
             float m;
             shortest_path(g, w, s[0], s[1], 0, &d);
-            shortest_path(g, w, s[0], s[1], V[c % 2], &a);
+            shortest_path(g, w, s[0], s[1], V[c % 3], &a);
             one_to_many(g, w, s[0], &s[1], 1, &m);
             double tol = 1e-3 + 1e-6 * d.cost;
             same &= fabs(d.cost - a.cost) < tol;
             many &= fabs(d.cost - m) < tol;
             valid &= path_ok(g, w, &d) && path_ok(g, w, &a);
             if (c < 15) { ref &= fabs(d.cost - reference_path(g, w, s[0], s[1])) < tol; nref++; }
+            for (int i = 0; i < a.n && c % 3 == 0; i++) open &= !(g->flags[a.arcs[i]] & F_CLOSED);
             path_free(&d); path_free(&a);
         }
         check("Dijkstra en kısa yol", ref, "Bellman–Ford gevşetmesi", nref);
         check("A* en kısa yol", same, "Dijkstra maliyeti", N);
         check("Dijkstra (tek kaynak, çok hedef)", many, "tek hedefli Dijkstra", N);
         check("Yollar bağlı, maliyetler tutarlı", valid, "yay yay yeniden toplama", 2 * N);
+        check("E-scooter otoyola girmiyor", open, "yay bayrakları", N / 3);
     }
     { /* planlama: rastgele asimetrik küçük örnekler */
-        int hk = 1, feas = 1, bound = 1, opt2 = 1, N = 300;
+        int hk = 1, feas = 1, bound = 1, opt2 = 1, N = 500;
         for (int c = 0; c < N; c++) {
             int K = rng_int(&R, 1, 7), zone[8];
+            char kind[8];
             float T[64], x[8], y[8];
             for (int i = 0; i <= K; i++) {
                 x[i] = (float)rng_double(&R) * 10;
                 y[i] = (float)rng_double(&R) * 10;
                 zone[i] = (x[i] > 5) + 2 * (y[i] > 5);
+                kind[i] = rng_double(&R) < 0.4;
             }
             for (int i = 0; i <= K; i++)
                 for (int k = 0; k <= K; k++)
                     T[i * (K + 1) + k] = i == k ? 0 : hypotf(x[i] - x[k], y[i] - y[k]) * (1 + 0.15f * (float)rng_double(&R));
-            Problem p = {K, rng_int(&R, 1, 7), 4, 2, 10 + rng_double(&R) * 45, T, zone};
+            Problem p = {K, rng_int(&R, 1, 5), rng_int(&R, 0, 3), 4, 2, 3, 10 + rng_double(&R) * 45, T, zone, kind};
             Route a, d, h;
-            route_init(&a, p.B); route_init(&d, p.B); route_init(&h, p.B);
+            int cap = p.B + p.C;
+            route_init(&a, cap); route_init(&d, cap); route_init(&h, cap);
             plan_greedy(&p, &a); plan_dp(&p, &d); plan_held_karp(&p, &h);
             best_len = 0; best_drive = 0;
-            brute(&p, 0, 0, 0, 0);
+            brute(&p, 0, 0, 0, 0, 0);
             hk &= h.len == best_len && fabs(h.drive - best_drive) < 1e-3;
-            feas &= route_feasible(&p, &a) && route_feasible(&p, &d) && route_feasible(&p, &h) &&
+            feas &= legal(&p, &a) && legal(&p, &d) && legal(&p, &h) &&
                     distinct(&p, &a) && distinct(&p, &d) && distinct(&p, &h);
             bound &= a.len <= h.len && d.len <= h.len && (a.len < h.len || a.drive >= h.drive - 1e-3) &&
                      (d.len < h.len || d.drive >= h.drive - 1e-3);
@@ -189,13 +210,13 @@ int cmd_test(const Net *g) {
             route_free(&a); route_free(&d); route_free(&h);
         }
         check("Held–Karp en iyi çözümü bulur", hk, "bütün sıraları deneme", N);
-        check("Planlar kısıtlara uyuyor", feas, "batarya, vardiya, tekrarsız durak", 3 * N);
+        check("Planlar kısıtlara uyuyor", feas, "batarya, scooter kapasitesi, vardiya, tekrarsız durak", 3 * N);
         check("Greedy ve Dynamic Programming en iyiyi aşmıyor", bound, "Held–Karp", 2 * N);
         check("2-opt Local Search turu uzatmıyor", opt2, "önceki tur süresi", N);
     }
     { /* gerçek ağda uçtan uca */
-        const float *sec = g->sec;
-        int ok = 1;
+        const float *sec = g->van;
+        int ok = 1, kinds = 1;
         for (int c = 0; c < 4; c++) {
             PlanArgs a;
             PlanCtx x;
@@ -205,14 +226,19 @@ int cmd_test(const Net *g) {
             ok &= plan_build(&x, g, sec, &a);
             int low = 0;
             for (int i = 0; i < a.n; i++) low += x.fleet[i].battery < a.threshold;
+            for (int s = 1; s <= x.P.K; s++) {
+                const Scooter *f = &x.fleet[x.cand[s]];
+                kinds &= x.kind[s] == (f->broken || f->battery < a.collect) && (f->broken || f->battery < a.threshold);
+            }
             Route r;
-            route_init(&r, a.B);
+            route_init(&r, a.B + a.C);
             plan_dp(&x.P, &r);
-            ok &= low == x.low && route_feasible(&x.P, &r) && distinct(&x.P, &r) && r.len > 0;
+            ok &= low == x.low && legal(&x.P, &r) && distinct(&x.P, &r) && r.len > 0;
             route_free(&r);
             plan_free(&x);
         }
         check("Gerçek yol ağında gece planı", ok, "eşik sayımı ve kısıtlar", 4);
+        check("Toplanacaklar doğru ayrılıyor", kinds, "arıza ve batarya durumu", 4);
     }
     { /* elle seçim: yalnızca seçilenlere gidilir, tekrar eden ve geçersiz kimlik sayılmaz */
         int ok = 1;
@@ -223,6 +249,7 @@ int cmd_test(const Net *g) {
             PlanCtx x;
             plan_args_default(&a);
             a.shift = 720;
+            a.C = 20;
             char want[400] = {0};
             int uniq = 0;
             for (int i = 0; i < 10; i++) {
@@ -234,13 +261,13 @@ int cmd_test(const Net *g) {
             a.ids[a.n_ids++] = a.ids[0];
             a.ids[a.n_ids++] = -5;
             a.ids[a.n_ids++] = a.n;
-            ok &= plan_build(&x, g, g->sec, &a) && x.low == uniq && x.P.K == uniq;
+            ok &= plan_build(&x, g, g->van, &a) && x.low == uniq && x.P.K == uniq;
             void (*fn[3])(const Problem *, Route *) = {plan_greedy, plan_dp, plan_held_karp};
             for (int k = 0; k < 3; k++) { /* vardiya uzun: üç yöntem de hepsine yetişmeli */
                 Route r;
-                route_init(&r, a.B);
+                route_init(&r, a.B + a.C);
                 fn[k](&x.P, &r);
-                ok &= r.len == uniq && route_feasible(&x.P, &r) && distinct(&x.P, &r);
+                ok &= r.len == uniq && legal(&x.P, &r) && distinct(&x.P, &r);
                 for (int i = 0; i < r.len; i++) ok &= want[x.cand[r.stops[i]]];
                 route_free(&r);
             }

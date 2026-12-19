@@ -6,13 +6,13 @@
 #define NET_H
 #include "common.h"
 
-enum { F_ROUND = 1, F_LINK = 2, F_SERVICE = 4 }; /* dönel kavşak, bağlantı kolu, servis yolu */
+enum { F_ROUND = 1, F_LINK = 2, F_SERVICE = 4, F_CLOSED = 8 }; /* dönel kavşak, bağlantı kolu, servis yolu, scootera kapalı */
 
 typedef struct {
     int     n, m;
     double *lat, *lon;
     int    *off, *from, *to, *name, *flags, *rev;  /* rev: ters yöndeki yay, tek yönse -1 */
-    float  *len, *sec;                             /* metre, saniye (e-scooter) */
+    float  *len, *sec, *van;                       /* metre; e-scooter ve kamyonet süresi (saniye) */
     int    *goff, *pts;                            /* sokak geometrisi: (enlem, boylam)·1e6 */
     int     n_names;
     int    *noff;

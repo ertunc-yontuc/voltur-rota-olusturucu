@@ -5,22 +5,23 @@
 #include "planner.h"
 #include "sorting.h"
 
-#define VMAX (20.0 / 3.6)   /* ağdaki en yüksek scooter hızı, m/sn (A* sezgiseli) */
+#define VMAX (20.0 / 3.6)     /* ağdaki en yüksek scooter hızı, m/sn (A* sezgiseli) */
+#define VMAX_VAN (80.0 / 3.6) /* ağdaki en yüksek kamyonet hızı */
 #define SNAP_LIMIT_M 1500.0 /* bundan uzaktaki konum hizmet alanı dışıdır */
 
 /* Yolun gerçek uzunluğu (m) ve süresi (sn) */
 void path_measure(const Net *g, const Path *p, const float *sec, double *m, double *s);
 void emit_line(Json *j, const Net *g, const Path *p); /* [lon,lat] noktaları */
 
-typedef struct { int id, battery; Snap at; } Scooter;
+typedef struct { int id, battery, broken; Snap at; } Scooter;
 Scooter *fleet_build(const Net *g, int n, unsigned long long seed);
 
 #define PICK_MAX 60
 typedef struct {
     double lat, lon;
-    int    n, B, threshold, max_k;
+    int    n, B, C, threshold, collect, max_k; /* C: kasaya sığan scooter; collect: bunun altı toplanır (%) */
     unsigned long long seed;
-    double shift, swap;
+    double shift, swap, load;
     int    ids[PICK_MAX], n_ids; /* elle seçilen scooterlar; n_ids = 0 ise eşik kullanılır */
 } PlanArgs;
 void plan_args_default(PlanArgs *a);
@@ -32,7 +33,9 @@ typedef struct {
     int     *cand;           /* cand[1..K] = scooter kimliği */
     float   *T;
     int     *zone;
-    int      low, reachable; /* eşik altı ya da elle seçilen; vardiyada erişilebilir */
+    char    *kind;           /* kind[s] = 1: toplanacak, 0: bataryası değişecek */
+    int      low, broken;    /* eşik altı (ya da elle seçilen); eşik üstü ama arızalı */
+    int      reachable;      /* vardiyada erişilebilir */
     long long sort_cmp;
     int      probes;
     double   sort_ms, search_ms, matrix_ms;

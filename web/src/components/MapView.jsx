@@ -25,6 +25,7 @@ async function loadStyle() {
 }
 
 const RIDE = `<svg viewBox="0 0 24 24"><path d="M14 4h3l2.200 11M19 15a3 3 0 1 1-.1 0M5 15a3 3 0 1 1-.1 0M8 18h5.500c0-3 1.500-5 4.500-6"/></svg>`;
+const VAN = `<svg viewBox="0 0 24 24"><path d="M2 6h12v10H2zM14 9h4l4 4v3h-8M7 18.500a2 2 0 1 1-.1 0M18 18.500a2 2 0 1 1-.1 0"/></svg>`;
 
 function pin(kind) {
   const el = document.createElement("div");
@@ -51,10 +52,10 @@ function along(coords) {
 
 /**
  * routes: [{ id, line }], active: seçili rotanın id'si, stops: gece rotasındaki duraklar
- * drive: değeri değiştikçe scooter seçili rotayı baştan sona gezer, focus: { at } konumuna uçar
+ * drive: değeri değiştikçe taşıt (van: kamyonet, yoksa scooter) seçili rotayı baştan sona gezer, focus: { at } konumuna uçar
  * picked: elle seçim açıkken seçili scooter kimlikleri (kapalıyken null); dokunulan scooter onToggle ile bildirilir
  */
-export default function MapView({ origin, dest, scooters, routes, active, stops, picked, drive, focus, onToggle, onSelect, onFrom, onTo, onDriveEnd }) {
+export default function MapView({ origin, dest, scooters, routes, active, stops, picked, van, drive, focus, onToggle, onSelect, onFrom, onTo, onDriveEnd }) {
   const box = useRef(null), map = useRef(null), cb = useRef({});
   const marks = useRef({}), tapped = useRef(false);
   const [ready, setReady] = useState(false), [base, setBase] = useState(true);
@@ -85,13 +86,13 @@ export default function MapView({ origin, dest, scooters, routes, active, stops,
           id: "fleet", type: "circle", source: "fleet",
           paint: {
             "circle-radius": ["interpolate", ["linear"], ["zoom"], 11, ["case", ["get", "picked"], 6, ["get", "low"], 3, 2], 16, ["case", ["get", "picked"], 11, ["get", "low"], 8, 6]],
-            "circle-color": ["case", ["get", "picked"], "#276ef1", ["get", "low"], "#e8590c", "#a3acb8"],
+            "circle-color": ["case", ["get", "picked"], "#276ef1", ["get", "broken"], "#8f1d16", ["get", "low"], "#e8590c", "#a3acb8"],
             "circle-stroke-color": "#fff", "circle-stroke-width": ["interpolate", ["linear"], ["zoom"], 11, 0.5, 15, 2],
           },
         });
-        m.addLayer({ id: "stops", type: "circle", source: "stops", paint: { "circle-radius": 11, "circle-color": "#000", "circle-stroke-color": "#fff", "circle-stroke-width": 2 } });
+        m.addLayer({ id: "stops", type: "circle", source: "stops", paint: { "circle-radius": 11, "circle-color": ["case", ["get", "collect"], "#fff", "#000"], "circle-stroke-color": ["case", ["get", "collect"], "#000", "#fff"], "circle-stroke-width": ["case", ["get", "collect"], 3, 2] } });
         if (ok)
-          m.addLayer({ id: "stops-no", type: "symbol", source: "stops", layout: { "text-field": ["get", "no"], "text-font": ["Noto Sans Bold"], "text-size": 11, "text-allow-overlap": true, "text-ignore-placement": true }, paint: { "text-color": "#fff" } });
+          m.addLayer({ id: "stops-no", type: "symbol", source: "stops", layout: { "text-field": ["get", "no"], "text-font": ["Noto Sans Bold"], "text-size": 11, "text-allow-overlap": true, "text-ignore-placement": true }, paint: { "text-color": ["case", ["get", "collect"], "#000", "#fff"] } });
 
         const popup = new maplibregl.Popup({ closeButton: false, maxWidth: "240px", offset: 10 });
         m.on("click", (e) => {
@@ -142,11 +143,11 @@ export default function MapView({ origin, dest, scooters, routes, active, stops,
   }, [ready, origin]); // eslint-disable-line
 
   useEffect(() => {
-    if (ready) map.current.getSource("fleet").setData(FC(scooters.map((s) => point(s[3], { id: s[0], battery: s[1], low: s[1] < LOW, picked: !!picked?.includes(s[0]) }))));
+    if (ready) map.current.getSource("fleet").setData(FC(scooters.map((s) => point(s[3], { id: s[0], battery: s[1], low: s[1] < LOW || !!s[5], broken: !!s[5], picked: !!picked?.includes(s[0]) }))));
   }, [ready, scooters, picked]);
 
   useEffect(() => {
-    if (ready) map.current.getSource("stops").setData(FC(stops.map((s) => point(s.at, { id: s.id, battery: s.battery, no: String(s.no) }))));
+    if (ready) map.current.getSource("stops").setData(FC(stops.map((s) => point(s.at, { id: s.id, battery: s.battery, collect: s.collect, no: String(s.no) }))));
   }, [ready, stops]);
 
   // rota açıkken öteki scooterlar geri planda kalır
@@ -186,12 +187,12 @@ export default function MapView({ origin, dest, scooters, routes, active, stops,
     return () => { cancelAnimationFrame(raf); clearTimeout(safety); };
   }, [ready, routes, active]);
 
-  // rotayı canlandırma: scooter gider, kamera izler; kullanıcı haritaya dokunursa kamera bırakılır
+  // rotayı canlandırma: taşıt gider, kamera izler; kullanıcı haritaya dokunursa kamera bırakılır
   useEffect(() => {
     const r = routes.find((x) => x.id === active);
     if (!ready || !drive || !r) return;
     const m = map.current, pos = along(r.line), el = pin("ride");
-    el.innerHTML = RIDE;
+    el.innerHTML = van ? VAN : RIDE;
     const ride = new maplibregl.Marker({ element: el }).setLngLat(r.line[0]).addTo(m);
     const total = Math.min(40000, Math.max(9000, r.line.length * 45));
     let follow = !matchMedia("(prefers-reduced-motion: reduce)").matches, raf, t0;

@@ -75,6 +75,7 @@ const API = {
       "--batteries", String(Math.round(num(b.batteries, 1, 60, 20))),
       "--shift", String(num(b.shift, 10, 720, 180)),
       "--swap", String(num(b.swap, 0, 60, 4)),
+      "--capacity", String(Math.round(num(b.capacity, 0, 20, 8))),
       "--threshold", String(Math.round(num(b.threshold, 1, 101, 25))),
       ...(ids(b.ids).length ? ["--ids", ids(b.ids).join(",")] : []),
     ],

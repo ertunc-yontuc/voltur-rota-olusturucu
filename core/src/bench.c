@@ -60,7 +60,7 @@ static void bench_path(Json *j, const Net *g) {
             int u = rng_int(&R, 0, g->n - 1), v = rng_int(&R, 0, g->n - 1);
             double d = haversine_m(g->lat[u], g->lon[u], g->lat[v], g->lon[v]) / 1000;
             if (d < KM[b] * 0.85 || d > KM[b] * 1.15) continue;
-            Snap s = net_snap(g, g->lat[u], g->lon[u], 0), t = net_snap(g, g->lat[v], g->lon[v], 0);
+            Snap s = net_snap(g, g->lat[u], g->lon[u], F_CLOSED), t = net_snap(g, g->lat[v], g->lon[v], F_CLOSED);
             double cost[2];
             for (int q = 0; q < 2; q++) {
                 int k = (q + c) & 1; /* önbellek yanlılığına karşı sıra değişimli */
@@ -94,10 +94,10 @@ static const char  *MID[3] = {"greedy", "dp", "held_karp"};
 
 /* Filo boyutuna göre ölçeklenme */
 static void bench_plan(Json *j, const Net *g) {
-    const float *sec = g->sec;
+    const float *sec = g->van;
     for (int s = 0; s < 5; s++) {
         enum { SEEDS = 5, REPS = 5 };
-        double v[2][3] = {{0}}, pre = 0, mat = 0, low = 0, K = 0;
+        double v[2][4] = {{0}}, pre = 0, mat = 0, low = 0, K = 0;
         size_t mem[2] = {0};
         for (int q = 0; q < SEEDS; q++) {
             PlanArgs a;
@@ -106,11 +106,12 @@ static void bench_plan(Json *j, const Net *g) {
             a.n = SIZES[s];
             a.seed = 1 + q;
             a.B = 30;
+            a.C = 10;
             plan_build(&c, g, sec, &a);
-            pre += c.sort_ms + c.search_ms; mat += c.matrix_ms; low += c.low; K += c.P.K;
+            pre += c.sort_ms + c.search_ms; mat += c.matrix_ms; low += c.low + c.broken; K += c.P.K;
             for (int m = 0; m < 2; m++) {
                 Route r;
-                route_init(&r, a.B);
+                route_init(&r, a.B + a.C);
                 for (int rep = 0; rep < REPS; rep++) {
                     Measure x;
                     measure_begin(&x);
@@ -120,6 +121,7 @@ static void bench_plan(Json *j, const Net *g) {
                 }
                 v[m][0] += r.len;
                 v[m][1] += r.drive;
+                v[m][3] += r.len - r.swaps;
                 route_free(&r);
             }
             plan_free(&c);
@@ -130,7 +132,7 @@ static void bench_plan(Json *j, const Net *g) {
         j_num(j, "select_ms", pre / SEEDS); j_num(j, "matrix_ms", mat / SEEDS);
         for (int m = 0; m < 2; m++) {
             j_obj(j, MID[m]);
-            j_num(j, "restored", v[m][0] / SEEDS); j_num(j, "drive_min", v[m][1] / SEEDS);
+            j_num(j, "restored", v[m][0] / SEEDS); j_num(j, "collected", v[m][3] / SEEDS); j_num(j, "drive_min", v[m][1] / SEEDS);
             j_num(j, "ms", v[m][2] / SEEDS); j_int(j, "bytes", (long long)mem[m]);
             j_end_obj(j);
         }
@@ -141,17 +143,17 @@ static void bench_plan(Json *j, const Net *g) {
 /* Küçük örneklerde en iyi çözüme uzaklık */
 static void bench_quality(Json *j, const Net *g) {
     static const int KS[] = {8, 10, 12, 14, 16, 18};
-    const float *sec = g->sec;
+    const float *sec = g->van;
     for (int s = 0; s < 6; s++) {
         enum { SEEDS = 20 };
-        double len[3] = {0}, drv[3] = {0}, ms[3] = {0}, gap[3] = {0};
+        double len[3] = {0}, col[3] = {0}, drv[3] = {0}, ms[3] = {0}, gap[3] = {0};
         int full[3] = {0}, opt[3] = {0}, runs = 0;
         size_t mem[3] = {0};
         for (int q = 0; q < SEEDS; q++) {
             PlanArgs a;
             PlanCtx c;
             plan_args_default(&a);
-            a.n = 200; a.seed = 1000 + q; a.max_k = KS[s]; a.B = 10; a.shift = 60;
+            a.n = 200; a.seed = 1000 + q; a.max_k = KS[s]; a.B = 8; a.C = 3; a.shift = 60;
             plan_build(&c, g, sec, &a);
             if (c.P.K < KS[s]) { plan_free(&c); continue; }
             runs++;
@@ -159,13 +161,14 @@ static void bench_quality(Json *j, const Net *g) {
             for (int m = 2; m >= 0; m--) { /* önce kesin çözüm */
                 Route r;
                 Measure x;
-                route_init(&r, a.B);
+                route_init(&r, a.B + a.C);
                 measure_begin(&x);
                 M[m](&c.P, &r);
                 ms[m] += measure_ms(&x);
                 mem[m] = MAX(mem[m], measure_bytes(&x));
                 if (m == 2) { best_len = r.len; best_drive = r.drive; }
                 len[m] += r.len;
+                col[m] += r.len - r.swaps;
                 drv[m] += r.drive;
                 if (r.len == best_len) {
                     full[m]++;
@@ -181,7 +184,7 @@ static void bench_quality(Json *j, const Net *g) {
         j_int(j, "K", KS[s]); j_int(j, "instances", runs);
         for (int m = 0; m < 3; m++) {
             j_obj(j, MID[m]);
-            j_num(j, "restored", len[m] / runs); j_num(j, "drive_min", drv[m] / runs);
+            j_num(j, "restored", len[m] / runs); j_num(j, "collected", col[m] / runs); j_num(j, "drive_min", drv[m] / runs);
             j_num(j, "same_count_pct", 100.0 * full[m] / runs); j_num(j, "optimal_pct", 100.0 * opt[m] / runs);
             j_num(j, "extra_drive_pct", full[m] ? gap[m] / full[m] : 0);
             j_num(j, "ms", ms[m] / runs); j_int(j, "bytes", (long long)mem[m]);

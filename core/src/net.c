@@ -60,12 +60,12 @@ void net_load(Net *g) {
     FILE *f = fopen(file ? file : MAP_FILE, "rb");
     if (!f) die("harita bulunamadi: once core/data/fetch.sh ve build_map.js calistirin");
     int h[6];
-    if (fread(h, 4, 6, f) != 6 || h[0] != 0x504d4353) die("harita dosyasi taninmadi");
+    if (fread(h, 4, 6, f) != 6 || h[0] != 0x504d4354) die("harita dosyasi taninmadi");
     int n = g->n = h[1], m = g->m = h[2];
     g->n_names = h[4];
     g->lat = rd(f, n, 8); g->lon = rd(f, n, 8);
     g->off = rd(f, (size_t)n + 1, 4);
-    g->to = rd(f, m, 4); g->len = rd(f, m, 4); g->sec = rd(f, m, 4);
+    g->to = rd(f, m, 4); g->len = rd(f, m, 4); g->sec = rd(f, m, 4); g->van = rd(f, m, 4);
     g->name = rd(f, m, 4); g->flags = rd(f, m, 4); g->rev = rd(f, m, 4);
     g->goff = rd(f, (size_t)m + 1, 4); g->pts = rd(f, (size_t)h[3] * 2, 4);
     g->noff = rd(f, (size_t)h[4] + 1, 4); g->names = rd(f, h[5], 1);
@@ -82,7 +82,7 @@ void net_load(Net *g) {
 
 void net_free(Net *g) {
     tfree(g->lat); tfree(g->lon); tfree(g->off); tfree(g->from); tfree(g->to); tfree(g->name);
-    tfree(g->flags); tfree(g->rev); tfree(g->len); tfree(g->sec); tfree(g->goff); tfree(g->pts);
+    tfree(g->flags); tfree(g->rev); tfree(g->len); tfree(g->sec); tfree(g->van); tfree(g->goff); tfree(g->pts);
     tfree(g->noff); tfree(g->names); tfree(g->cell_off); tfree(g->cell_arc);
 }
 

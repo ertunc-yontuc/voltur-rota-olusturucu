@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
-import { GAZI, LOW, at, dist, get, mins, nf, post, stepText } from "./api.js";
+import { COLLECT, GAZI, LOW, at, bytes, dist, get, mins, ms, nf, post, stepText, toCollect } from "./api.js";
 import Logo from "./components/Logo.jsx";
 import MapView from "./components/MapView.jsx";
 import PlaceInput from "./components/PlaceInput.jsx";
@@ -59,7 +59,7 @@ const TITLES = { fastest: "En hızlı", shortest: "En kısa", alternative: "Alte
 
 function RoutePanel({ algo, setAlgo, route, dest, setDest, scooters, option, setOption, driving, setDrive, setFocus }) {
   const near = useMemo(
-    () => scooters.filter((s) => s[1] < LOW && s[2] != null).sort((a, b) => a[2] - b[2]).slice(0, 6),
+    () => scooters.filter((s) => s[1] < LOW && !s[5] && s[2] != null).sort((a, b) => a[2] - b[2]).slice(0, 6),
     [scooters]
   );
   const r = route.data, o = r?.options[option];
@@ -140,11 +140,11 @@ const METHOD = {
 const bestPlan = (p) => p?.methods.reduce((a, b) => (b.restored > a.restored || (b.restored === a.restored && b.drive_min < a.drive_min - 0.01) ? b : a));
 const chosen = (p, id) => p?.methods.find((x) => x.id === id) || bestPlan(p);
 
-const PICK_MAX = 40; // en çok yedek batarya kadar
+const PICK_MAX = 40;
 
 function Picker({ scooters, threshold, picked, setPicked }) {
   const rows = useMemo(
-    () => scooters.filter((s) => s[2] != null && (s[1] < threshold || picked.includes(s[0]))).sort((a, b) => a[2] - b[2]),
+    () => scooters.filter((s) => s[6] != null && (s[1] < threshold || s[5] || picked.includes(s[0]))).sort((a, b) => a[6] - b[6]),
     [scooters, threshold, picked]
   );
   const full = picked.length >= PICK_MAX;
@@ -164,8 +164,8 @@ function Picker({ scooters, threshold, picked, setPicked }) {
               <label>
                 <input type="checkbox" checked={on} disabled={!on && full} onChange={() => setPicked(on ? picked.filter((x) => x !== s[0]) : [...picked, s[0]])} />
                 <span className={s[1] < LOW ? "badge low" : "badge"}>%{s[1]}</span>
-                <span className="grow"><b>Scooter {s[0]}</b><small>{s[4] || "Adsız sokak"}</small></span>
-                <span className="num">{mins(s[2])}</span>
+                <span className="grow"><b>Scooter {s[0]}</b><small>{s[5] ? "Arızalı, toplanacak" : toCollect(s) ? "Toplanacak" : "Batarya değişecek"} · {s[4] || "Adsız sokak"}</small></span>
+                <span className="num">{mins(s[6])}</span>
               </label>
             </li>
           );
@@ -190,9 +190,10 @@ function PlanPanel({ scooters, manual, setManual, picked, setPicked, plan, param
   );
   return (
     <>
-      <p className="hint">Başlangıç noktanızdan çıkıp bataryaları değiştiren ve geri dönen rota.</p>
-      <div className="tiles">
+      <p className="hint">Kamyonet başlangıçtan çıkar, düşük bataryaları yerinde değiştirir; arızalı ya da bataryası %{COLLECT}’in altındaki scooterları toplayıp geri döner.</p>
+      <div className="tiles two">
         {field("batteries", "Yedek batarya", 2, 40, 1, (v) => String(v))}
+        {field("capacity", "Kasaya sığan scooter", 0, 20, 1, (v) => String(v))}
         {field("shift", "Vardiya", 30, 300, 15, mins)}
         {field("threshold", "Batarya eşiği", 10, 50, 5, (v) => `%${v}`)}
       </div>
@@ -212,8 +213,10 @@ function PlanPanel({ scooters, manual, setManual, picked, setPicked, plan, param
                 <b>{METHOD[x.id][0]}</b>
                 {x === best && <em>Önerilen</em>}
                 <span className="big">{x.restored}<i>scooter</i></span>
+                <span className="meta">{x.swapped} değişim · {x.collected} toplama</span>
                 <span className="meta">{mins(x.time_min)} · {nf(x.km)} km</span>
                 <small>{METHOD[x.id][1]}</small>
+                <small className="cost">Hesap {ms(x.runtime_ms)} · Bellek {bytes(x.memory_bytes)}</small>
               </button>
             ))}
             {p.candidates > 18 && (
@@ -223,19 +226,20 @@ function PlanPanel({ scooters, manual, setManual, picked, setPicked, plan, param
               </button>
             )}
           </div>
-          {p.picked && m.restored > 0 && m.restored < p.low && <p className="error">Seçtiğiniz {p.low - m.restored} scooter bu plana sığmadı. Yedek bataryayı ya da vardiyayı artırın.</p>}
+          {p.picked && m.restored > 0 && m.restored < p.low && <p className="error">Seçtiğiniz {p.low - m.restored} scooter bu plana sığmadı. Yedek bataryayı, kasa kapasitesini ya da vardiyayı artırın.</p>}
           {m.restored ? (
             <button className="primary" onClick={() => setDrive((d) => (driving ? 0 : d + 1))}><Play on={driving} />{driving ? "Durdur" : "Rotayı canlandır"}</button>
           ) : (
             <p className="error">Bu süreye hiçbir scooter sığmıyor. Vardiyayı uzatın.</p>
           )}
-          <p className="hint">{p.picked ? `${p.low} scooter seçtiniz.` : `${p.low} scooterın bataryası düşük.`} {mins(m.drive_min)} sürüş, {mins(m.time_min - m.drive_min)} batarya değişimi.</p>
+          <p className="hint">{p.picked ? `${p.low} scooter seçtiniz.` : `${p.low} scooterın bataryası düşük, ${p.broken} scooter da arızalı.`} {mins(m.drive_min)} sürüş, {mins(m.time_min - m.drive_min)} değişim ve yükleme.</p>
+          <p className="legend"><i className="swap" /> Batarya değişir <i className="collect" /> Toplanır <i className="broken" /> Arızalı</p>
           <ol className="list">
             {m.legs.map((l, i) => (
               <li key={i}>
                 <button onClick={() => setFocus({ at: l.line[l.line.length - 1] })}>
-                  <span className="badge">{l.scooter < 0 ? "⌂" : i + 1}</span>
-                  <span className="grow"><b>{l.scooter < 0 ? "Başlangıca dönüş" : `Scooter ${l.scooter}`}</b><small>{l.street || "Adsız sokak"}</small></span>
+                  <span className={l.action === "collect" ? "badge collect" : "badge"}>{l.scooter < 0 ? "⌂" : i + 1}</span>
+                  <span className="grow"><b>{l.scooter < 0 ? "Başlangıca dönüş" : `Scooter ${l.scooter}`}</b><small>{l.scooter < 0 ? "" : l.action === "collect" ? "Topla · " : "Bataryayı değiştir · "}{l.street || "Adsız sokak"}</small></span>
                   <span className="num">{mins(l.eta_min)}<small>{dist(l.km * 1000)}</small></span>
                 </button>
               </li>
@@ -251,7 +255,7 @@ export default function App() {
   const [tab, setTab] = useState("route");
   const [origin, setOrigin] = useState(GAZI), [dest, setDest] = useState(null);
   const [option, setOption] = useState(0), [method, setMethod] = useState(null);
-  const [params, setParams] = useState({ batteries: 20, shift: 180, threshold: LOW });
+  const [params, setParams] = useState({ batteries: 20, capacity: 8, shift: 180, threshold: LOW });
   const [algo, setAlgo] = useState("astar"), [manual, setManual] = useState(false), [picked, setPicked] = useState(NONE);
   const [drive, setDrive] = useState(0), [focus, setFocus] = useState(null);
   const [locating, setLocating] = useState(false), [notice, setNotice] = useState(null);
@@ -304,7 +308,7 @@ export default function App() {
   const stops = useMemo(() => {
     if (tab !== "plan" || !m) return NONE;
     const by = new Map(scooters.map((s) => [s[0], s]));
-    return m.legs.filter((l) => l.scooter >= 0).map((l, i) => ({ id: l.scooter, no: i + 1, at: l.line[l.line.length - 1], battery: by.get(l.scooter)?.[1] ?? 0 }));
+    return m.legs.filter((l) => l.scooter >= 0).map((l, i) => ({ id: l.scooter, no: i + 1, collect: l.action === "collect", at: l.line[l.line.length - 1], battery: by.get(l.scooter)?.[1] ?? 0 }));
   }, [tab, m, scooters]);
 
   const shared = { driving: drive > 0, setDrive, setFocus };
@@ -341,7 +345,7 @@ export default function App() {
       </aside>
       <MapView
         origin={origin} dest={tab === "route" ? dest : null} scooters={scooters} routes={routes} active={tab === "route" ? option : 0}
-        picked={tab === "plan" && manual ? picked : null} onToggle={toggle}
+        picked={tab === "plan" && manual ? picked : null} onToggle={toggle} van={tab === "plan"}
         stops={stops} drive={drive} focus={focus} onSelect={setOption} onFrom={pickFrom} onTo={pickTo} onDriveEnd={() => setDrive(0)}
       />
     </div>

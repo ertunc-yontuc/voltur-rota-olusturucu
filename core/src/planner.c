@@ -14,28 +14,40 @@ void route_free(Route *r) { tfree(r->stops); r->stops = NULL; }
 void route_eval(const Problem *p, Route *r) {
     int cur = 0;
     r->drive = 0;
-    for (int i = 0; i < r->len; i++) { r->drive += td(p, cur, r->stops[i]); cur = r->stops[i]; }
+    r->swaps = 0;
+    double work = 0;
+    for (int i = 0; i < r->len; i++) {
+        r->drive += td(p, cur, r->stops[i]);
+        cur = r->stops[i];
+        r->swaps += !p->kind[cur];
+        work += service(p, cur);
+    }
     r->drive += r->len ? td(p, cur, 0) : 0;
-    r->time = r->drive + r->len * p->swap;
+    r->time = r->drive + work;
 }
-int route_feasible(const Problem *p, const Route *r) { return r->len <= p->B && r->time <= p->shift + 1e-3; }
+int route_feasible(const Problem *p, const Route *r) {
+    return r->swaps <= p->B && r->len - r->swaps <= p->C && r->time <= p->shift + 1e-3;
+}
+/* sw değişim ve co toplama yapılmışken i scooterına kapasite kalıyor mu */
+static int room(const Problem *p, int sw, int co, int i) { return p->kind[i] ? co < p->C : sw < p->B; }
 
 /* ======================= Greedy Nearest Neighbor (açgözlü) ======================= */
-/* Her adımda, sonrasında başlangıca dönmeye vakit kalan en yakın scooter seçilir. */
+/* Her adımda, kapasitesi ve sonrasında başlangıca dönmeye vakti kalan en yakın scooter seçilir. */
 void plan_greedy(const Problem *p, Route *r) {
     char *used = (char *)tcalloc((size_t)p->K + 1, 1);
-    int cur = 0;
+    int cur = 0, sw = 0, co = 0;
     double t = 0;
     r->len = 0;
-    while (r->len < p->B) {
+    for (;;) {
         int best = -1;
         for (int i = 1; i <= p->K; i++)
-            if (!used[i] && t + td(p, cur, i) + p->swap + td(p, i, 0) <= p->shift &&
+            if (!used[i] && room(p, sw, co, i) && t + td(p, cur, i) + service(p, i) + td(p, i, 0) <= p->shift &&
                 (best < 0 || td(p, cur, i) < td(p, cur, best)))
                 best = i;
         if (best < 0) break;
         used[best] = 1;
-        t += td(p, cur, best) + p->swap;
+        t += td(p, cur, best) + service(p, best);
+        p->kind[best] ? co++ : sw++;
         r->stops[r->len++] = cur = best;
     }
     tfree(used);
@@ -76,11 +88,11 @@ static void repair(const Problem *p, Route *r) {
         double ws = -INF_D;
         for (int k = 0; k < r->len; k++) {
             int a = k ? r->stops[k - 1] : 0, b = k + 1 < r->len ? r->stops[k + 1] : 0, s = r->stops[k];
-            double save = td(p, a, s) + td(p, s, b) - td(p, a, b);
+            double save = td(p, a, s) + td(p, s, b) - td(p, a, b) + service(p, s);
             if (save > ws) { ws = save; w = k; }
         }
-        memmove(r->stops + w, r->stops + w + 1, (size_t)(r->len - w - 1) * sizeof(int));
         r->len--;
+        for (int k = w; k < r->len; k++) r->stops[k] = r->stops[k + 1];
         route_eval(p, r);
     }
 }
@@ -90,18 +102,19 @@ static int fill(const Problem *p, Route *r) {
     char *in = (char *)tcalloc((size_t)p->K + 1, 1);
     for (int k = 0; k < r->len; k++) in[r->stops[k]] = 1;
     route_eval(p, r);
-    while (r->len < p->B) {
+    for (;;) {
         int best = -1, bp = 0;
         double bd = INF_D;
         for (int i = 1; i <= p->K; i++) {
-            if (in[i]) continue;
+            if (in[i] || !room(p, r->swaps, r->len - r->swaps, i)) continue;
+            double left = p->shift - r->time - service(p, i);
             for (int q = 0; q <= r->len; q++) {
                 int a = q ? r->stops[q - 1] : 0, b = q < r->len ? r->stops[q] : 0;
                 double d = td(p, a, i) + td(p, i, b) - td(p, a, b);
-                if (d < bd) { bd = d; best = i; bp = q; }
+                if (d < bd && d <= left) { bd = d; best = i; bp = q; }
             }
         }
-        if (best < 0 || r->time + bd + p->swap > p->shift) break;
+        if (best < 0) break;
         memmove(r->stops + bp + 1, r->stops + bp, (size_t)(r->len - bp) * sizeof(int));
         r->stops[bp] = best;
         r->len++;
@@ -114,22 +127,25 @@ static int fill(const Problem *p, Route *r) {
 }
 
 /* Yerel arama: bir durağı çıkarıp yerine (rotanın herhangi bir yerine) gidilmeyen bir scooter
- * koymak sürüşü kısaltıyorsa uygula. Dönüş: iyileşme oldu mu. Tur başına O(B²·K) */
+ * koymak sürüşü kısaltıyorsa uygula. Dönüş: iyileşme oldu mu. Tur başına O(N²·K) */
 static int exchange(const Problem *p, Route *r) {
     int n = r->len, any = 0, *t = (int *)tmalloc((size_t)(n + 1) * sizeof(int));
     char *in = (char *)tcalloc((size_t)p->K + 1, 1);
     for (int k = 0; k < n; k++) in[r->stops[k]] = 1;
+    route_eval(p, r);
     for (int k = 0; k < n; k++) {
         int out = r->stops[k], a = k ? r->stops[k - 1] : 0, b = k + 1 < n ? r->stops[k + 1] : 0, bi = -1, bq = 0;
         double save = td(p, a, out) + td(p, out, b) - td(p, a, b), bd = save - EPS;
+        int sw = r->swaps - !p->kind[out], co = n - 1 - sw;
+        double rest = p->shift - (r->time - save - service(p, out));
         for (int i = 0, m = 0; i < n; i++)
             if (i != k) t[m++] = r->stops[i];
         for (int i = 1; i <= p->K; i++) {
-            if (in[i] && i != out) continue;
+            if ((in[i] && i != out) || !room(p, sw, co, i)) continue;
             for (int q = 0; q < n; q++) {
                 int x = q ? t[q - 1] : 0, y = q < n - 1 ? t[q] : 0;
                 double d = td(p, x, i) + td(p, i, y) - td(p, x, y);
-                if (d < bd) { bd = d; bi = i; bq = q; }
+                if (d < bd && (i == out || d + service(p, i) <= rest)) { bd = d; bi = i; bq = q; }
             }
         }
         if (bi < 0) continue;
@@ -139,6 +155,7 @@ static int exchange(const Problem *p, Route *r) {
         in[out] = 0;
         in[bi] = 1;
         any = 1;
+        route_eval(p, r);
     }
     tfree(t); tfree(in);
     route_eval(p, r);
@@ -146,54 +163,8 @@ static int exchange(const Problem *p, Route *r) {
 }
 
 /* ======================= Kaynak tahsisi DP ======================= */
-/* 1) Her bölgede başlangıçtan girilip en yakın komşuyla ilerleyen bir zincir kurulur:
- *    cost[z][k] = z bölgesinde k batarya değiştirmenin tahmini süresi.
- * 2) F[z][b] = ilk z bölgede toplam b batarya değiştirmenin en az süresi
- *            = min_k F[z-1][b-k] + cost[z][k]
- * 3) Vardiyaya sığan en büyük b seçilir; duraklar 2-opt ve yerel aramayla iyileştirilir,
- *    artan süre yeni scooterlarla doldurulur. */
-void plan_dp(const Problem *p, Route *r) {
-    int B = p->B, Z = p->Z, W = B + 1;
-    int *chain = (int *)tmalloc((size_t)Z * W * sizeof(int)), *clen = (int *)tcalloc((size_t)Z, sizeof(int));
-    double *cost = (double *)tcalloc((size_t)Z * W, sizeof(double));
-    char *used = (char *)tcalloc((size_t)p->K + 1, 1);
-    for (int z = 0; z < Z; z++) {
-        int cur = 0;
-        double t = 0;
-        for (int k = 1; k <= B; k++) {
-            int best = -1;
-            for (int i = 1; i <= p->K; i++)
-                if (p->zone[i] == z && !used[i] && (best < 0 || td(p, cur, i) < td(p, cur, best))) best = i;
-            if (best < 0) break;
-            used[best] = 1;
-            /* bölgeler art arda gezilir: giriş yolunun yarısı bu bölgeye yazılır */
-            t += (k == 1 ? 0.5 : 1.0) * td(p, cur, best) + p->swap;
-            chain[z * W + k] = cur = best;
-            cost[z * W + k] = t;
-            clen[z] = k;
-        }
-    }
-    double *F = (double *)tmalloc((size_t)(Z + 1) * W * sizeof(double));
-    int *ch = (int *)tcalloc((size_t)(Z + 1) * W, sizeof(int));
-    for (int b = 0; b <= B; b++) F[b] = b ? INF_D : 0;
-    for (int z = 1; z <= Z; z++)
-        for (int b = 0; b <= B; b++) {
-            double bv = INF_D;
-            for (int k = 0; k <= b && k <= clen[z - 1]; k++) {
-                double v = F[(z - 1) * W + b - k] + cost[(z - 1) * W + k];
-                if (v < bv) { bv = v; ch[z * W + b] = k; }
-            }
-            F[z * W + b] = bv;
-        }
-    int b = B;
-    while (b > 0 && F[Z * W + b] > p->shift) b--;
-    int *sel = (int *)tmalloc((size_t)W * sizeof(int)), n = 0;
-    for (int z = Z; z >= 1; z--) {
-        int k = ch[z * W + b];
-        for (int q = 1; q <= k; q++) sel[n++] = chain[(z - 1) * W + q];
-        b -= k;
-    }
-    /* seçilenleri en yakın komşuyla sırala, sonra iyileştir */
+/* Seçilen n durağı en yakın komşuyla sıralar, sonra iyileştirme bitene dek yerel arama yapar */
+static void refine(const Problem *p, Route *r, int *sel, int n) {
     r->len = 0;
     for (int cur = 0; n;) {
         int bi = 0;
@@ -209,7 +180,96 @@ void plan_dp(const Problem *p, Route *r) {
         more = exchange(p, r);
         more |= fill(p, r) > 0;
     }
-    tfree(chain); tfree(clen); tfree(cost); tfree(used); tfree(F); tfree(ch); tfree(sel);
+}
+
+/* Bir bölgede en yakın komşuyla i batarya değişimi ve j toplama yapan zincir. Süresini döndürür,
+ * durakları out'a yazar. Bölgeler art arda gezildiğinden giriş yolunun yarısı bu bölgeye yazılır. */
+static double chain(const Problem *p, const int *zs, int nz, int i, int j, char *used, int *out) {
+    int cur = 0, n = i + j;
+    double t = 0;
+    for (int x = 0; x < nz; x++) used[x] = 0;
+    for (int k = 0; k < n; k++) {
+        int b = -1;
+        for (int x = 0; x < nz; x++)
+            if (!used[x] && (p->kind[zs[x]] ? j : i) > 0 && (b < 0 || td(p, cur, zs[x]) < td(p, cur, zs[b]))) b = x;
+        used[b] = 1;
+        t += (k ? 1.0 : 0.5) * td(p, cur, zs[b]) + service(p, zs[b]);
+        cur = zs[b];
+        p->kind[cur] ? j-- : i--;
+        if (out) out[k] = cur;
+    }
+    return t;
+}
+
+/* 1) cost[z][i][j] = z bölgesinde i batarya değiştirip j scooter toplamanın tahmini süresi.
+ * 2) F[z][b][c] = ilk z bölgede toplam b değişim ve c toplamanın en az süresi
+ *              = min_{i,j} F[z-1][b-i][c-j] + cost[z][i][j]
+ * 3) Vardiyaya sığan paylaşımlardan başlanır; duraklar 2-opt ve yerel aramayla iyileştirilir,
+ *    artan süre yeni scooterlarla doldurulur. F için iki satır yeter; seçimler ch'de saklanır. */
+void plan_dp(const Problem *p, Route *r) {
+    int B = p->B, C = p->C, Z = p->Z, W = (B + 1) * (C + 1);
+#define AT(b, c) ((b) * (C + 1) + (c))
+    int *zs = (int *)tmalloc((size_t)(p->K + 1) * sizeof(int)), *zo = (int *)tcalloc((size_t)Z + 1, sizeof(int));
+    for (int z = 0, n = 0; z < Z; z++) { /* adayları bölgelere göre grupla */
+        for (int i = 1; i <= p->K; i++)
+            if (p->zone[i] == z) zs[n++] = i;
+        zo[z + 1] = n;
+    }
+    char *used = (char *)tmalloc((size_t)p->K + 1);
+    double *cost = (double *)tmalloc((size_t)W * sizeof(double));
+    double *F = (double *)tmalloc((size_t)W * sizeof(double)), *G = (double *)tmalloc((size_t)W * sizeof(double));
+    short *ch = (short *)tcalloc((size_t)Z * W, sizeof(short));
+    for (int x = 0; x < W; x++) F[x] = x ? INF_D : 0;
+    for (int z = 0; z < Z; z++) {
+        const int *list = zs + zo[z];
+        int nz = zo[z + 1] - zo[z], mb = 0, mc = 0;
+        for (int x = 0; x < nz; x++) p->kind[list[x]] ? mc++ : mb++;
+        mb = MIN(mb, B); mc = MIN(mc, C);
+        for (int i = 0; i <= mb; i++)
+            for (int j = 0; j <= mc; j++) cost[AT(i, j)] = chain(p, list, nz, i, j, used, NULL);
+        for (int b = 0; b <= B; b++)
+            for (int c = 0; c <= C; c++) {
+                double bv = INF_D;
+                for (int i = 0; i <= MIN(b, mb); i++)
+                    for (int j = 0; j <= MIN(c, mc); j++) {
+                        double v = F[AT(b - i, c - j)] + cost[AT(i, j)];
+                        if (v < bv) { bv = v; ch[z * W + AT(b, c)] = (short)AT(i, j); }
+                    }
+                G[AT(b, c)] = bv;
+            }
+        double *q = F; F = G; G = q;
+    }
+    /* Tablo, yedek batarya ile kasa yerinin nasıl paylaşılacağını da söyler. Her c için vardiyaya
+     * sığan en büyük b'den başlanır. Bölge maliyetleri tahmin olduğundan vardiya bir kez de %15
+     * esnetilir; fazlası repair ile atılır. Her başlangıç iyileştirilir, en iyi rota kalır. */
+    int *sel = (int *)tmalloc((size_t)(B + C + 1) * sizeof(int)), last = -1;
+    Route t;
+    route_init(&t, B + C);
+    r->len = 0;
+    route_eval(p, r);
+    for (int c0 = 0; c0 <= C; c0++)
+        for (int slack = 0; slack < 2; slack++) {
+            int b = B, c = c0, n = 0;
+            while (b >= 0 && F[AT(b, c)] > p->shift * (slack ? 1.15 : 1)) b--;
+            if (b < 0 || (slack && b == last)) continue;
+            last = b;
+            for (int z = Z - 1; z >= 0; z--) {
+                int x = ch[z * W + AT(b, c)], i = x / (C + 1), j = x % (C + 1);
+                chain(p, zs + zo[z], zo[z + 1] - zo[z], i, j, used, sel + n);
+                n += i + j;
+                b -= i;
+                c -= j;
+            }
+            refine(p, &t, sel, n);
+            if (t.len > r->len || (t.len == r->len && t.drive < r->drive)) {
+                memcpy(r->stops, t.stops, (size_t)t.len * sizeof(int));
+                r->len = t.len;
+                route_eval(p, r);
+            }
+        }
+#undef AT
+    route_free(&t);
+    tfree(zs); tfree(zo); tfree(used); tfree(cost); tfree(F); tfree(G); tfree(ch); tfree(sel);
 }
 
 /* ======================= Held-Karp (bitmask DP) ======================= */
@@ -226,19 +286,22 @@ void plan_held_karp(const Problem *p, Route *r) {
         dp[((size_t)1 << j) * K + j] = (float)td(p, 0, j + 1);
         par[((size_t)1 << j) * K + j] = -1;
     }
+    size_t cm = 0; /* toplanacak adayların maskesi */
+    for (int j = 0; j < K; j++) cm |= (size_t)(p->kind[j + 1] != 0) << j;
     int bc = 0, bl = -1;
     double bd = INF_D;
     for (size_t m = 1; m < S; m++) {
         int c = __builtin_popcountll(m);
-        if (c > p->B) continue;
+        int co = __builtin_popcountll(m & cm), sw = c - co;
+        if (sw > p->B || co > p->C) continue;
+        double work = sw * p->swap + co * p->load;
         for (int j = 0; j < K; j++) {
             float cur = dp[m * K + j];
-            if (cur >= INF_F || cur + c * p->swap > p->shift) continue;
+            if (cur >= INF_F || cur + work > p->shift) continue;
             double tot = cur + td(p, j + 1, 0);
-            if (tot + c * p->swap <= p->shift && (c > bc || (c == bc && tot < bd))) { bc = c; bd = tot; bm = m; bl = j; }
-            if (c == p->B) continue;
+            if (tot + work <= p->shift && (c > bc || (c == bc && tot < bd))) { bc = c; bd = tot; bm = m; bl = j; }
             for (int k = 0; k < K; k++) {
-                if (m >> k & 1) continue;
+                if (m >> k & 1 || !room(p, sw, co, k + 1)) continue;
                 size_t q = (m | (size_t)1 << k) * K + k;
                 float nd = cur + (float)td(p, j + 1, k + 1);
                 if (nd < dp[q]) { dp[q] = nd; par[q] = (signed char)j; }

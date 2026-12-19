@@ -3,6 +3,7 @@
  *   scooter route --from enlem,boylam --to enlem,boylam [--algo astar|dijkstra]
  *   scooter fleet [--n 400] [--seed 42] [--from enlem,boylam]
  *   scooter plan  [--from ..] [--n 400] [--seed 42] [--batteries 20] [--shift 180] [--swap 4]
+ *                 [--capacity 8] [--load 5] [--collect 5]
  *                 [--threshold 25] [--max-k 150] [--ids 3,17,42]
  *   scooter test
  *   scooter bench --suite path|plan|quality|sort
@@ -44,6 +45,9 @@ int main(int argc, char **argv) {
     a.B = (int)num("--batteries", a.B, 1, 60);
     a.shift = num("--shift", a.shift, 10, 720);
     a.swap = num("--swap", a.swap, 0, 60);
+    a.C = (int)num("--capacity", a.C, 0, 20);
+    a.load = num("--load", a.load, 0, 60);
+    a.collect = (int)num("--collect", a.collect, 0, 100);
     a.threshold = (int)num("--threshold", a.threshold, 1, 101);
     a.max_k = (int)num("--max-k", a.max_k, 1, 400);
     for (const char *v = opt("--ids", ""); *v && a.n_ids < PICK_MAX;) {

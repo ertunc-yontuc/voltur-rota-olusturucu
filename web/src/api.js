@@ -17,8 +17,11 @@ async function request(url, options) {
 export const get = (url, signal) => request(url, { signal });
 export const post = (url, body, signal) =>
   request(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal });
+export const COLLECT = 5; // bunun altındaki ya da arızalı scooter toplanır (%)
+export const toCollect = (s) => !!s[5] || s[1] < COLLECT; // s: /api/fleet satırı
 export const at = (p) => [p.lat, p.lon];
 
+export const ms = (x) => `${nf(x, x < 0.1 ? 3 : x < 10 ? 2 : 0)} ms`;
 export const nf = (x, d = 1) => Number(x).toLocaleString("tr-TR", { minimumFractionDigits: 0, maximumFractionDigits: d });
 export const dist = (m) => (m < 995 ? `${Math.max(10, Math.round(m / 10) * 10)} m` : `${nf(m / 1000)} km`);
 export const mins = (m) => {
