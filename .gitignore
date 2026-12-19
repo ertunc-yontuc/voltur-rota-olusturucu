@@ -1,0 +1,9 @@
+# derleme çıktıları ve bağımlılıklar
+node_modules/
+core/build/
+web/dist/
+web/public/maplibre/
+# indirilen ham OpenStreetMap verisi (core/data/fetch.sh ile yeniden alınır)
+core/data/raw/
+.env*
+*.log
