@@ -86,7 +86,7 @@ export default function MapView({ origin, dest, scooters, routes, active, stops,
           id: "fleet", type: "circle", source: "fleet",
           paint: {
             "circle-radius": ["interpolate", ["linear"], ["zoom"], 11, ["case", ["get", "picked"], 6, ["get", "low"], 3, 2], 16, ["case", ["get", "picked"], 11, ["get", "low"], 8, 6]],
-            "circle-color": ["case", ["get", "picked"], "#276ef1", ["get", "broken"], "#8f1d16", ["get", "low"], "#e8590c", "#a3acb8"],
+            "circle-color": ["case", ["get", "picked"], "#276ef1", ["get", "broken"], "#8f1d16", ["get", "low"], "#e8590c", ["interpolate", ["linear"], ["get", "battery"], 25, "#6cc785", 100, "#12703a"]],
             "circle-stroke-color": "#fff", "circle-stroke-width": ["interpolate", ["linear"], ["zoom"], 11, 0.5, 15, 2],
           },
         });

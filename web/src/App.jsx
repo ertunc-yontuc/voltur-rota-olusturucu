@@ -233,7 +233,7 @@ function PlanPanel({ scooters, manual, setManual, picked, setPicked, plan, param
             <p className="error">Bu süreye hiçbir scooter sığmıyor. Vardiyayı uzatın.</p>
           )}
           <p className="hint">{p.picked ? `${p.low} scooter seçtiniz.` : `${p.low} scooterın bataryası düşük, ${p.broken} scooter da arızalı.`} {mins(m.drive_min)} sürüş, {mins(m.time_min - m.drive_min)} değişim ve yükleme.</p>
-          <p className="legend"><i className="swap" /> Batarya değişir <i className="collect" /> Toplanır <i className="broken" /> Arızalı</p>
+          <p className="legend"><span><i /> Batarya değişir</span><span><i className="collect" /> Toplanır</span><span><i className="broken" /> Arızalı</span><span><i className="ok" /> Şarjı yeterli</span></p>
           <ol className="list">
             {m.legs.map((l, i) => (
               <li key={i}>
