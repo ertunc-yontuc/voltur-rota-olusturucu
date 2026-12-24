@@ -1,11 +1,11 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
-import { COLLECT, GAZI, LOW, at, bytes, dist, get, mins, ms, nf, post, stepText, toCollect } from "./api.js";
+import { COLLECT, GAZI, LOW, at, bytes, dist, fold, get, mins, ms, nf, post, stepText, toCollect } from "./api.js";
 import Logo from "./components/Logo.jsx";
 import MapView from "./components/MapView.jsx";
 import PlaceInput from "./components/PlaceInput.jsx";
 
 const Analysis = lazy(() => import("./pages/Analysis.jsx"));
-const TABS = [["route", "Yol tarifi"], ["plan", "Gece rotası"], ["analysis", "Analiz"]];
+const TABS = [["plan", "Gece rotası"], ["route", "Scootera git"], ["analysis", "Analiz"]];
 const NONE = [];
 
 const ARROWS = {
@@ -55,32 +55,40 @@ const Seg = ({ label, value, onPick, items }) => (
 );
 const ROUTE_ALGOS = [["astar", "A*"], ["dijkstra", "Dijkstra"]];
 
+const task = (s) => (s[5] ? "Arızalı, toplanacak" : toCollect(s) ? "Toplanacak" : "Batarya değişecek");
+const asDest = (s) => ({ lat: s[3][1], lon: s[3][0], label: `Scooter ${s[0]}` });
+
+// Arama boşsa bakım bekleyenler; doluysa numarası ya da sokağı uyan bütün scooterlar, tam numara en başta
+function findScooters(scooters, text) {
+  const words = fold(text).split(/\s+/).filter(Boolean);
+  const hit = (s) => words.every((w) => String(s[0]).startsWith(w) || "scooter".startsWith(w) || fold(s[4] || "").includes(w));
+  const exact = (s) => words.includes(String(s[0]));
+  return scooters
+    .filter((s) => s[6] != null && (words.length ? hit(s) : s[1] < LOW || s[5]))
+    .sort((a, b) => exact(b) - exact(a) || a[6] - b[6]);
+}
 const TITLES = { fastest: "En hızlı", shortest: "En kısa", alternative: "Alternatif" };
 
-function RoutePanel({ algo, setAlgo, route, dest, setDest, scooters, option, setOption, driving, setDrive, setFocus }) {
-  const near = useMemo(
-    () => scooters.filter((s) => s[1] < LOW && !s[5] && s[2] != null).sort((a, b) => a[2] - b[2]).slice(0, 6),
-    [scooters]
-  );
+function RoutePanel({ algo, setAlgo, route, dest, setDest, found, searching, option, setOption, driving, setDrive, setFocus }) {
   const r = route.data, o = r?.options[option];
   return (
     <>
       {route.error && <p className="error" role="alert">{route.error}</p>}
       {!dest && (
         <section>
-          <h2>Size en yakın düşük bataryalılar</h2>
-          <p className="hint">Birini seçin, yer arayın ya da haritaya tıklayın.</p>
-          <ul className="list">
-            {near.map((s) => (
+          <h2>{searching ? "Bulunan scooterlar" : "Bakım bekleyen scooterlar"}</h2>
+          <p className="hint">Listeden ya da haritadan bir scooter seçin; kamyonetle oraya giden en hızlı yol çizilir. Liste yakından uzağa sıralıdır.</p>
+          <ul className="list scroll-y">
+            {found.map((s) => (
               <li key={s[0]}>
-                <button onClick={() => setDest({ lat: s[3][1], lon: s[3][0], label: `Scooter ${s[0]}` })}>
-                  <span className="badge low">%{s[1]}</span>
-                  <span className="grow"><b>Scooter {s[0]}</b><small>{s[4] || "Adsız sokak"}</small></span>
-                  <span className="num">{mins(s[2])}</span>
+                <button onClick={() => setDest(asDest(s))}>
+                  <span className={s[1] < LOW ? "badge low" : "badge"}>%{s[1]}</span>
+                  <span className="grow"><b>Scooter {s[0]}</b><small>{s[1] < LOW || s[5] ? task(s) : "Şarjı yeterli"} · {s[4] || "Adsız sokak"}</small></span>
+                  <span className="num">{mins(s[6])}</span>
                 </button>
               </li>
             ))}
-            {!near.length && <li className="skeleton" />}
+            {!found.length && (searching ? <li className="none">Uyan scooter yok. Numara ya da sokak adı yazın.</li> : <li className="skeleton" />)}
           </ul>
         </section>
       )}
@@ -164,7 +172,7 @@ function Picker({ scooters, threshold, picked, setPicked }) {
               <label>
                 <input type="checkbox" checked={on} disabled={!on && full} onChange={() => setPicked(on ? picked.filter((x) => x !== s[0]) : [...picked, s[0]])} />
                 <span className={s[1] < LOW ? "badge low" : "badge"}>%{s[1]}</span>
-                <span className="grow"><b>Scooter {s[0]}</b><small>{s[5] ? "Arızalı, toplanacak" : toCollect(s) ? "Toplanacak" : "Batarya değişecek"} · {s[4] || "Adsız sokak"}</small></span>
+                <span className="grow"><b>Scooter {s[0]}</b><small>{task(s)} · {s[4] || "Adsız sokak"}</small></span>
                 <span className="num">{mins(s[6])}</span>
               </label>
             </li>
@@ -252,8 +260,8 @@ function PlanPanel({ scooters, manual, setManual, picked, setPicked, plan, param
 }
 
 export default function App() {
-  const [tab, setTab] = useState("route");
-  const [origin, setOrigin] = useState(GAZI), [dest, setDest] = useState(null);
+  const [tab, setTab] = useState("plan");
+  const [origin, setOrigin] = useState(GAZI), [dest, setDest] = useState(null), [find, setFind] = useState("");
   const [option, setOption] = useState(0), [method, setMethod] = useState(null);
   const [params, setParams] = useState({ batteries: 20, capacity: 8, shift: 180, threshold: LOW });
   const [algo, setAlgo] = useState("astar"), [manual, setManual] = useState(false), [picked, setPicked] = useState(NONE);
@@ -267,13 +275,14 @@ export default function App() {
     return { from: at(origin), ...params, ...(manual && { ids: picked }) };
   }, [tab, origin, params, manual, picked]), 250);
   const scooters = fleet.data?.scooters || NONE;
+  const found = useMemo(() => findScooters(scooters, find), [scooters, find]);
 
   useEffect(() => setOption(0), [route.data]);
   useEffect(() => setDrive(0), [tab, route.data, plan.data, option, method]);
 
   const toggle = useCallback((id) => setPicked((q) => (q.includes(id) ? q.filter((x) => x !== id) : q.length < PICK_MAX ? [...q, id] : q)), []);
   const pickFrom = useCallback((p) => { setNotice(null); setOrigin(p); }, []);
-  const pickTo = useCallback((p) => { setNotice(null); setDest(p); setTab("route"); }, []);
+  const pickTo = useCallback((p) => { setNotice(null); setDest(p); setFind(""); setTab("route"); }, []);
 
   const locate = () => {
     if (!navigator.geolocation) return setNotice("Bu tarayıcı konum paylaşmayı desteklemiyor.");
@@ -326,16 +335,26 @@ export default function App() {
             <>
               <div className="places">
                 <PlaceInput kind="from" label="Başlangıç" value={origin} placeholder="Nereden?" onPick={pickFrom} />
-                {tab === "route" && <PlaceInput kind="to" label="Varış" value={dest} placeholder="Nereye?" onPick={pickTo} onClear={() => setDest(null)} />}
+                {tab === "route" && (
+                  <div className="place">
+                    <i className="dot dot-to" />
+                    <input
+                      aria-label="Gidilecek scooter" placeholder="Scooter no ya da sokak yazın" autoComplete="off" value={dest?.label ?? find}
+                      onFocus={(e) => e.target.select()}
+                      onChange={(e) => { setDest(null); setFind(e.target.value); }}
+                      onKeyDown={(e) => { if (e.key === "Enter" && !dest && find.trim() && found[0]) { pickTo(asDest(found[0])); e.target.blur(); } }}
+                    />
+                    {(dest || find) && <button className="clear" aria-label="Scooter aramasını temizle" onClick={() => { setDest(null); setFind(""); }}>×</button>}
+                  </div>
+                )}
               </div>
               <div className="row">
                 <button className="ghost" onClick={locate} disabled={locating}>{locating ? "Konum alınıyor…" : "Konumumu kullan"}</button>
-                {tab === "route" && dest && <button className="ghost" onClick={() => { setOrigin(dest); setDest(origin); }}>Yönü değiştir</button>}
               </div>
               {notice && <p className="error" role="alert">{notice}</p>}
               {fleet.error && <p className="error" role="alert">{fleet.error}</p>}
               {tab === "route" ? (
-                <RoutePanel {...{ algo, setAlgo, route, dest, setDest: pickTo, scooters, setOption }} option={route.data?.options[option] ? option : 0} {...shared} />
+                <RoutePanel {...{ algo, setAlgo, route, dest, setDest: pickTo, found, searching: !!find.trim(), setOption }} option={route.data?.options[option] ? option : 0} {...shared} />
               ) : (
                 <PlanPanel {...{ scooters, manual, setManual, picked, setPicked, plan, params, setParams, method, setMethod }} {...shared} />
               )}
@@ -345,7 +364,7 @@ export default function App() {
       </aside>
       <MapView
         origin={origin} dest={tab === "route" ? dest : null} scooters={scooters} routes={routes} active={tab === "route" ? option : 0}
-        picked={tab === "plan" && manual ? picked : null} onToggle={toggle} van={tab === "plan"}
+        picked={tab === "plan" && manual ? picked : null} onToggle={toggle}
         stops={stops} drive={drive} focus={focus} onSelect={setOption} onFrom={pickFrom} onTo={pickTo} onDriveEnd={() => setDrive(0)}
       />
     </div>

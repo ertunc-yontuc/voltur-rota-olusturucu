@@ -1,4 +1,4 @@
-/* app.h - Yol tarifi, scooter filosu ve gece planı komutları */
+/* app.h - Scootera giden yol, scooter filosu ve gece planı komutları */
 #ifndef APP_H
 #define APP_H
 #include "net.h"

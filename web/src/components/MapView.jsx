@@ -24,7 +24,6 @@ async function loadStyle() {
   }
 }
 
-const RIDE = `<svg viewBox="0 0 24 24"><path d="M14 4h3l2.200 11M19 15a3 3 0 1 1-.1 0M5 15a3 3 0 1 1-.1 0M8 18h5.500c0-3 1.500-5 4.500-6"/></svg>`;
 const VAN = `<svg viewBox="0 0 24 24"><path d="M2 6h12v10H2zM14 9h4l4 4v3h-8M7 18.500a2 2 0 1 1-.1 0M18 18.500a2 2 0 1 1-.1 0"/></svg>`;
 
 function pin(kind) {
@@ -52,10 +51,10 @@ function along(coords) {
 
 /**
  * routes: [{ id, line }], active: seçili rotanın id'si, stops: gece rotasındaki duraklar
- * drive: değeri değiştikçe taşıt (van: kamyonet, yoksa scooter) seçili rotayı baştan sona gezer, focus: { at } konumuna uçar
+ * drive: değeri değiştikçe kamyonet seçili rotayı baştan sona gezer, focus: { at } konumuna uçar
  * picked: elle seçim açıkken seçili scooter kimlikleri (kapalıyken null); dokunulan scooter onToggle ile bildirilir
  */
-export default function MapView({ origin, dest, scooters, routes, active, stops, picked, van, drive, focus, onToggle, onSelect, onFrom, onTo, onDriveEnd }) {
+export default function MapView({ origin, dest, scooters, routes, active, stops, picked, drive, focus, onToggle, onSelect, onFrom, onTo, onDriveEnd }) {
   const box = useRef(null), map = useRef(null), cb = useRef({});
   const marks = useRef({}), tapped = useRef(false);
   const [ready, setReady] = useState(false), [base, setBase] = useState(true);
@@ -109,7 +108,7 @@ export default function MapView({ origin, dest, scooters, routes, active, stops,
           const el = document.createElement("div"), h = document.createElement("strong");
           h.textContent = s ? `${p.label} · %${s.properties.battery}` : p.label;
           el.append(h);
-          for (const [text, fn] of [["Buraya git", "onTo"], ["Buradan başla", "onFrom"]]) {
+          for (const [text, fn] of [s && ["Buraya git", "onTo"], ["Buradan başla", "onFrom"]].filter(Boolean)) { // varış yalnızca scooter olabilir
             const b = document.createElement("button");
             b.textContent = text;
             b.onclick = () => { popup.remove(); cb.current[fn](p); };
@@ -192,7 +191,7 @@ export default function MapView({ origin, dest, scooters, routes, active, stops,
     const r = routes.find((x) => x.id === active);
     if (!ready || !drive || !r) return;
     const m = map.current, pos = along(r.line), el = pin("ride");
-    el.innerHTML = van ? VAN : RIDE;
+    el.innerHTML = VAN;
     const ride = new maplibregl.Marker({ element: el }).setLngLat(r.line[0]).addTo(m);
     const total = Math.min(40000, Math.max(9000, r.line.length * 45));
     let follow = !matchMedia("(prefers-reduced-motion: reduce)").matches, raf, t0;

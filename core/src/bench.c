@@ -49,7 +49,7 @@ static void bench_sort(Json *j) {
 /* Dijkstra ve A*: kuş uçuşu mesafeye göre rastgele sorgular */
 static void bench_path(Json *j, const Net *g) {
     static const double KM[] = {1, 2, 4, 8, 14};
-    const float *sec = g->sec;
+    const float *sec = g->van; /* uygulamadaki gibi kamyonet süreleri */
     Rng R;
     rng_seed(&R, 99);
     for (int b = 0; b < 5; b++) {
@@ -67,7 +67,7 @@ static void bench_path(Json *j, const Net *g) {
                 Path p;
                 Measure m;
                 measure_begin(&m);
-                shortest_path(g, sec, s, t, k ? VMAX : 0, &p);
+                shortest_path(g, sec, s, t, k ? VMAX_VAN : 0, &p);
                 ms[k] += measure_ms(&m);
                 mem[k] = MAX(mem[k], measure_bytes(&m));
                 st[k] += (double)p.settled;

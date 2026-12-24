@@ -7,3 +7,8 @@ web/public/maplibre/
 core/data/raw/
 .env*
 *.log
+
+# IDE ve teslim dosyaları
+.idea/
+cmake-build-*/
+rapor/*.docx

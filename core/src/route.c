@@ -1,4 +1,4 @@
-/* route.c - Konumdan konuma seçenekli yol tarifi: en hızlı, en kısa ve alternatif güzergâhlar */
+/* route.c - Ekibin kamyonetle bir scootera seçenekli yolu: en hızlı, en kısa ve alternatif güzergâhlar */
 #include <math.h>
 #include <string.h>
 
@@ -188,21 +188,21 @@ int cmd_route(const Net *g, double la0, double lo0, double la1, double lo1, int 
     if (a.dist > SNAP_LIMIT_M) return fail("Başlangıç noktası Ankara hizmet alanının dışında.");
     if (b.dist > SNAP_LIMIT_M) return fail("Varış noktası Ankara hizmet alanının dışında.");
 
-    const float *sec = g->sec;
+    const float *sec = g->van; /* ekip kamyonetle gider */
     float *cost = (float *)tmalloc((size_t)g->m * sizeof(float));
     size_t bytes = (size_t)g->m * sizeof(float);
     Option o[4];
     int n = 1;
 
     /* 1) en hızlı: seçilen algoritmayla; karşılaştırma için aynı sorgu ötekiyle de çözülür */
-    double vmax = astar ? VMAX : 0; /* 0: sezgisel yok, Dijkstra */
+    double vmax = astar ? VMAX_VAN : 0; /* 0: sezgisel yok, Dijkstra */
     memcpy(cost, sec, bytes);
     Path dj, as;
     double t0 = now_ms();
     shortest_path(g, cost, a, b, 0, &dj);
     double ms_d = now_ms() - t0;
     t0 = now_ms();
-    shortest_path(g, cost, a, b, VMAX, &as);
+    shortest_path(g, cost, a, b, VMAX_VAN, &as);
     double ms_a = now_ms() - t0;
     o[0].p = astar ? as : dj;
     if (!o[0].p.n) return fail("Bu iki nokta arasında yol bulunamadı.");
@@ -210,7 +210,7 @@ int cmd_route(const Net *g, double la0, double lo0, double la1, double lo1, int 
     measure(g, sec, &o[0]);
 
     /* 2) en kısa: maliyet metre */
-    for (int k = 0; k < g->m; k++) cost[k] = g->flags[k] & F_CLOSED ? sec[k] : g->len[k];
+    memcpy(cost, g->len, bytes);
     shortest_path(g, cost, a, b, astar ? 1.0 : 0, &o[1].p);
     o[1].id = "shortest";
     measure(g, sec, &o[1]);

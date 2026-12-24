@@ -20,7 +20,7 @@ function search(list, q) {
   return out.sort((a, b) => a[0] - b[0]).slice(0, 7).map((x) => x[1]);
 }
 
-export default function PlaceInput({ kind, label, value, placeholder, onPick, onClear }) {
+export default function PlaceInput({ kind, label, value, placeholder, onPick }) {
   const [text, setText] = useState(null), [list, setList] = useState([]), [sel, setSel] = useState(0);
   const input = useRef(null), open = text !== null;
   useEffect(() => { if (open) loadIndex().then(setList, () => setList([])); }, [open]);
@@ -47,7 +47,6 @@ export default function PlaceInput({ kind, label, value, placeholder, onPick, on
         role="combobox" aria-expanded={hits.length > 0} aria-controls={`hits-${kind}`} autoComplete="off"
         onFocus={() => setText("")} onBlur={() => setText(null)} onChange={(e) => setText(e.target.value)} onKeyDown={key}
       />
-      {onClear && value && !open && <button className="clear" aria-label={`${label} alanını temizle`} onClick={onClear}>×</button>}
       {open && text.trim() && (
         <ul className="hits" id={`hits-${kind}`} role="listbox">
           {hits.map((p, i) => (

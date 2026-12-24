@@ -4,7 +4,7 @@ import { bytes, get, ms, nf } from "../api.js";
 
 const ALGOS = [
   ["Dijkstra", "Scooterlar arası süre matrisi", "O((V+E) log V)", "O(V)"],
-  ["A*", "Yol tarifi ve çizilen rota", "O((V+E) log V)", "O(V)"],
+  ["A*", "Scootera giden yol ve çizilen rota", "O((V+E) log V)", "O(V)"],
   ["Merge Sort", "Scooterları bataryaya göre sıralama", "O(n log n)", "O(n)"],
   ["Binary Search", "Batarya eşiğini bulma", "O(log n)", "O(1)"],
   ["Greedy Nearest Neighbor", "Basit gece planı", "O(N·K)", "O(K)"],

@@ -1,6 +1,6 @@
 # Voltur (BMT317 dönem projesi)
 
-Bulunduğunuz konumdan seçenekli yol tarifi veren ve paylaşımlı e-scooterlar için gece bakım rotası planlayan harita uygulaması. Kamyonet düşük bataryaları yerinde değiştirir, arızalı ya da bataryası bitmek üzere olan scooterları toplar; yedek batarya, kasa kapasitesi ve vardiya sınırlıdır. Ankara'nın gerçek sokak ağını kullanır; yol tarifi e-scooter içindir ve otoyola girmez, gece rotasındaki kamyonet otoyolu kullanabilir.
+Paylaşımlı e-scooterlar için gece bakım rotası planlayan harita uygulaması. Kamyonet düşük bataryaları yerinde değiştirir, arızalı ya da bataryası bitmek üzere olan scooterları toplar; yedek batarya, kasa kapasitesi ve vardiya sınırlıdır. Ankara'nın gerçek sokak ağını kullanır; ekip isterse tek bir scootera giden en hızlı yolu da görür. Bütün süreler kamyonete göredir.
 
 - **core/**: C11 çekirdeği (sekiz algoritma) ve `data/ankara.bin` yol ağı
 - **server/**: Node köprüsü, ek paket gerektirmez
@@ -33,9 +33,9 @@ Sonra http://localhost:3001 adresini açın. Harita zemini internetten gelir (Op
 
 ## Seçimler
 
-- **Yol tarifi:** A* ya da Dijkstra.
 - **Gece rotası, scooterlar:** Otomatik (batarya eşiğine göre) ya da haritadan veya listeden kendi seçiminiz (en çok 40).
 - **Gece rotası, algoritma:** Dynamic Programming, Greedy Nearest Neighbor ya da Held–Karp (en çok 18 aday).
+- **Scootera git:** Listeden ya da haritadan bir scooter; yol araması A* ya da Dijkstra.
 
 ## Ölçüm ve test
 
