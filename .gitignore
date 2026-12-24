@@ -12,3 +12,4 @@ core/data/raw/
 .idea/
 cmake-build-*/
 rapor/*.docx
+rapor/*.zip

@@ -57,7 +57,18 @@ static void grid_build(Net *g) {
 void net_load(Net *g) {
     memset(g, 0, sizeof *g);
     const char *file = getenv("SCOOTER_MAP");
-    FILE *f = fopen(file ? file : MAP_FILE, "rb");
+    FILE *f = file ? fopen(file, "rb") : NULL;
+#ifdef _WIN32
+    /* proje başka bir klasöre taşınsa da harita bulunsun: core/build/scooter.exe -> core/data */
+    char near_exe[1024];
+    if (!file && _pgmptr) {
+        const char *cut = strrchr(_pgmptr, '\\');
+        int len = cut ? (int)(cut - _pgmptr) + 1 : 0;
+        snprintf(near_exe, sizeof near_exe, "%.*s..\\data\\ankara.bin", len, _pgmptr);
+        f = fopen(near_exe, "rb");
+    }
+#endif
+    if (!file && !f) f = fopen(MAP_FILE, "rb");
     if (!f) die("harita bulunamadi: once core/data/fetch.sh ve build_map.js calistirin");
     int h[6];
     if (fread(h, 4, 6, f) != 6 || h[0] != 0x504d4354) die("harita dosyasi taninmadi");
